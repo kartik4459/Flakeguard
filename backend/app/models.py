@@ -128,3 +128,13 @@ class QuarantineEvent(Base):
     timestamp: Mapped[str] = mapped_column(default=utc_timestamp)
     reason: Mapped[str]
     evidence: Mapped[dict] = mapped_column(JSON)
+
+
+class Investigation(Base):
+    __tablename__ = "investigations"
+    __table_args__ = (Index("ix_investigations_test", "project_id", "identity", "id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"))
+    identity: Mapped[str]
+    created_at: Mapped[str] = mapped_column(default=utc_timestamp)
+    report: Mapped[dict] = mapped_column(JSON)

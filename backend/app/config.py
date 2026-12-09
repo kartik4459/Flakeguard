@@ -6,7 +6,9 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 ROOT = Path(__file__).resolve().parents[2]
-OPTIONS = {"FLAKEGUARD_DATA_DIR", "FLAKEGUARD_FERNET_KEY", "FLAKEGUARD_FRONTEND_ORIGINS"}
+OPTIONS = {"FLAKEGUARD_DATA_DIR", "FLAKEGUARD_FERNET_KEY", "FLAKEGUARD_FRONTEND_ORIGINS",
+           "FLAKEGUARD_OPENAI_API_KEY", "FLAKEGUARD_OPENAI_MODEL", "FLAKEGUARD_AI_PROVIDER",
+           "FLAKEGUARD_GEMINI_API_KEY", "FLAKEGUARD_GEMINI_MODEL"}
 LOCAL_AUTHORITY = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?", re.I)
 DEFAULT_ORIGINS = "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173"
 

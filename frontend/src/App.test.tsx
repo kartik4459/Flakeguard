@@ -64,6 +64,7 @@ function mockApi(input: RequestInfo | URL, init?: RequestInit) {
     connected = true;
     data = { connected };
   } else if (path.endsWith("/runs")) data = runs;
+  else if (path.endsWith("/investigations")) data = { enabled: false, items: [], has_more: false };
   else if (path.endsWith("/analysis")) data = analysis;
   else if (path.endsWith("/sources")) data = [];
   else if (path.endsWith("/quarantine") && init?.method === "POST") {

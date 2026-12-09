@@ -30,7 +30,7 @@ const launcher = [
 ].join("\n");
 const backend = spawn(python, ["-c", launcher], {
   cwd: root,
-  env: { ...process.env, FLAKEGUARD_DATA_DIR: data },
+  env: { ...process.env, FLAKEGUARD_DATA_DIR: data, FLAKEGUARD_OPENAI_API_KEY: "", FLAKEGUARD_GEMINI_API_KEY: "" },
   windowsHide: true,
   stdio: ["pipe", "pipe", "inherit"],
 });
@@ -122,6 +122,9 @@ try {
     .getByRole("link", { name: "Flaky Tests" })
     .click();
   await page.getByRole("button", { name: "check", exact: true }).click();
+  const investigation = page.getByRole("region", { name: "Failure investigation" });
+  await investigation.getByText(/Configure the AI provider and its API key/).waitFor();
+  assert.ok(await investigation.getByRole("button", { name: "Investigate with AI" }).isDisabled());
   await page.getByText("observed failure", { exact: true }).first().waitFor();
   await page.getByText("80.0% · 8 failed of 10 scored").waitFor();
   await page.getByText("20.0% · 2 pass / 8 fail").waitFor();

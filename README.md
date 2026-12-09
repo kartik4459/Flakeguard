@@ -283,3 +283,27 @@ Invoke-RestMethod "$projectApi/analytics" | ConvertTo-Json -Depth 10
 ```
 
 For formulas, inclusion rules, worked examples and interpretation, see [Detection methods](docs/DETECTION_METHODS.md).
+
+## AI failure investigations
+
+Open a test identity in **Flaky Tests** or the project's **Test Cases** view and choose **Investigate with AI**. Each report keeps the observed pattern, numbered evidence and developer-review hypotheses together. Select a dated entry under **Saved investigations** to review the evidence available at the time.
+
+| Backend environment variable | Purpose |
+| --- | --- |
+| `FLAKEGUARD_AI_PROVIDER` | Select `openai` (default) or `gemini`. |
+| `FLAKEGUARD_GEMINI_API_KEY` | Backend API key for the Gemini Developer API. |
+| `FLAKEGUARD_GEMINI_MODEL` | Optional Gemini model ID, default `gemini-3.6-flash`. |
+| `FLAKEGUARD_OPENAI_API_KEY` | Enables OpenAI investigations. Supply an OpenAI API key in the backend process environment or the repository's ignored `.env`. Leaving it unset keeps AI disabled and saved reports readable. |
+| `FLAKEGUARD_OPENAI_MODEL` | Optional OpenAI Chat Completions model supporting JSON mode. Defaults to `gpt-4.1-mini`. |
+
+Restart the backend with `python -m backend.serve` after changing its settings. Each developer-initiated analysis sends at most one request to the selected provider. Provider usage charges may apply. The request includes a shortened identity and name, classification and outcome statistics, up to 16 timeline rows, anonymous environment labels where recorded, and up to 12 bounded failure excerpts. Excerpts can contain application-specific information even after common credential patterns, URLs and personal paths are filtered. Review the original diagnostics before choosing to send them. The OpenAI request sets `store` to `false`. [OpenAI API data controls](https://developers.openai.com/api/docs/guides/your-data)
+
+FlakeGuard requests AI analysis when a sampled failure has usable diagnostics or when the recorded failures support a comparison across environments or repeated outcomes (at least two passes and two failures). For sparser evidence it saves a local low-confidence report explaining the gap. Provider failures are retryable from the dashboard. Successful reports are immutable snapshots in the additive SQLite `investigations` table. Review any proposed fix before editing code or making a quarantine decision.
+
+All three endpoints use the existing single-user loopback access policy. Project IDs scope requests within that local workspace. For list and detail reads, URL-encode the exact test identity.
+
+| Method and path under `/api/projects/{project_id}` | Purpose |
+| --- | --- |
+| `POST /investigations` | Create and save a report. Example body `{"identity":"Example::check","min_runs":10}`. |
+| `GET /investigations?identity=…` | Read provider availability and saved report headers, newest first. Use `limit` (1–100) and the last ID as `before` to page backwards. |
+| `GET /investigations/{id}?identity=…` | Read a snapshot belonging to this project and test. |

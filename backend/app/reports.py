@@ -97,7 +97,8 @@ def detector_history(runs):
 def project_analysis(db, project_id, min_runs, identity=None):
     query = project_runs(project_id)
     if identity is not None:
-        query = query.where(Run.results.any(Result.identity == identity))
+        query = query.where(Run.results.any(Result.identity == identity)).options(
+            selectinload(Run.results).load_only(Result.identity, Result.status, Result.duration))
     history = detector_history(db.scalars(query))
     grouped = defaultdict(list)
     for name, run, status, cases in grouped_outcomes(history, include_unknown_exit=True):

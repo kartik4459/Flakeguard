@@ -10,9 +10,11 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from flakiness_detector import DEFAULT_MIN_RUNS
 from .database import DB, data_directory, open_database
 from .github_routes import router as github_router
+from .investigations import (Identity, InvestigationHistory, InvestigationRequest, InvestigationView,
+                             configured, investigate)
 from .local_access import LocalAccess
 from .quarantine import router as quarantine_router
-from .models import Project, Receipt
+from .models import Investigation, Project, Receipt
 from .reports import MAX_BYTES, import_report, project_analysis, project_runs
 from .schemas import ImportOutcome, ProjectCreate, ProjectView, ReceiptView, RunView
 
@@ -121,3 +123,28 @@ def analytics(project: CurrentProject, db: DB, min_runs: MinimumRuns = DEFAULT_M
     return {"project_id": project.id, "min_runs": min_runs, "tests": tests,
             "scored_runs": sum(t["scored_runs"] for t in tests.values()),
             "skips": sum(t["skips"] for t in tests.values())}
+
+
+@app.post("/api/projects/{project_id}/investigations", response_model=InvestigationView, status_code=201)
+def create_investigation(project: CurrentProject, db: DB, body: InvestigationRequest):
+    return investigate(db, project.id, body)
+
+
+@app.get("/api/projects/{project_id}/investigations", response_model=InvestigationHistory)
+def investigation_history(project: CurrentProject, db: DB, identity: Identity, limit: Limit = 20,
+                          before: Annotated[int | None, Query(gt=0)] = None):
+    query = select(Investigation.id, Investigation.created_at).where(
+        Investigation.project_id == project.id, Investigation.identity == identity)
+    if before is not None:
+        query = query.where(Investigation.id < before)
+    rows = db.execute(query.order_by(Investigation.id.desc()).limit(limit + 1)).all()
+    return {"enabled": configured(), "items": rows[:limit], "has_more": len(rows) > limit}
+
+
+@app.get("/api/projects/{project_id}/investigations/{investigation_id}", response_model=InvestigationView)
+def saved_investigation(project: CurrentProject, db: DB, identity: Identity, investigation_id: int):
+    row = db.scalar(select(Investigation).where(Investigation.id == investigation_id,
+                    Investigation.project_id == project.id, Investigation.identity == identity))
+    if row is None:
+        raise HTTPException(404, "Investigation not found for this test.")
+    return row

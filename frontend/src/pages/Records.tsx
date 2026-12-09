@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { percent, rateHelp, scoreHelp, Statistics } from "../Detection";
+import { InvestigationPanel } from "../InvestigationPanel";
 import { Search, ArrowUpRight, Shield } from "lucide-react";
 import { api, post } from "../api";
 import {
@@ -285,6 +286,8 @@ function TestDetail({ row, close }: { row: TestRow; close: () => void }) {
             ),
         )}
       </div>
+      <InvestigationPanel key={JSON.stringify([row.b.project.id, row.id])}
+        projectId={row.b.project.id} identity={row.id} minRuns={min} />
       <Statistics analysis={row.a} />
       {row.a.classification === "FLAKY CANDIDATE" &&
         !row.b.entries.some((e) => e.active && e.identity === row.id) && (

@@ -33,6 +33,27 @@
   --active: #def4ed;
   --focus: #007664;
 }
+.investigation {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  padding: 1rem;
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+.investigation > label {
+  display: grid;
+  gap: .4rem;
+  margin-top: 1rem;
+}
+.investigation select { max-width: 100%; }
+.investigation-report { border-top: 1px solid var(--line); margin-top: 1rem; }
+.investigation-report h4 { margin: 1rem 0 .4rem; font-weight: 650; }
+.investigation-report ol, .investigation-report ul { padding-left: 1.6rem; }
+.investigation-report ol { list-style: decimal; }
+.investigation-report ul { list-style: disc; }
+.investigation-report li { margin-block: .35rem; white-space: pre-wrap; }
+.investigation-confidence { background: var(--active); color: var(--accent); padding: .2rem .55rem; border-radius: 5px; }
 * {
   box-sizing: border-box;
 }
