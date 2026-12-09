@@ -8,6 +8,10 @@ QUARANTINE_PATH = Path("quarantine.json")
 
 def load_quarantine():
     entries = read_json_list(QUARANTINE_PATH)
+    return validate_quarantine(entries)
+
+
+def validate_quarantine(entries):
     seen = set()
     for entry in entries:
         try:

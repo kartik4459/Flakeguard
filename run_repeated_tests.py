@@ -71,6 +71,10 @@ def write_json_list(path, records):
 
 def load_history():
     records = read_json_list(HISTORY_PATH)
+    return validate_history(records)
+
+
+def validate_history(records):
     seen_run_ids = set()
     for run in records:
         try:

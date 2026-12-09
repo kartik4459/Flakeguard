@@ -109,3 +109,177 @@ $test = 'test_flaky_example.py::test_unreliable_operation_returns_success'
 `quarantine_manager.py` stores the reason, date, threshold, counts, and supporting run IDs in `quarantine.json`. Quarantine is a label for review. The runner still executes quarantined tests, reports their failures, and saves their XML. The registry, history, and XML reports are local and ignored by Git. The stable CI workflow still runs its original calculator suite.
 
 The score measures the balance of observed passes and failures. It gives neither a probability of future failure nor proof of flakiness. Compare results from the same code revision and a comparable environment. This local history can also span code or environment changes, which can account for mixed outcomes. The Part 2 random simulation is educational. Real causes can include timing, shared state, test ordering, or external dependencies.
+
+## Platform build status
+
+Stage 0 completed the repository audit and verified the stable calculator suite. The build handoff records the exact checks and the next stage. [Build status](docs/BUILD_STATUS.md)
+
+The local-first design explains how the platform will reuse the CLI's parser and detector and import existing evidence into SQLite. [Architecture](docs/ARCHITECTURE.md) · [Architecture decisions](docs/ARCHITECTURE_DECISIONS.md)
+
+## Stage 1 — Import external JUnit reports by project
+
+The local API gives each project its own reports, runs, and analysis. A report receipt records the original upload's filename, SHA-256 fingerprint, project, and import time. Each uploaded XML document represents one run, even when it contains several suites. Its individual results point back to that run. Keep the original XML files if you need the full source documents.
+
+### Start the API
+
+From the repository root in PowerShell, use the project's virtual environment.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m pip install -r backend/requirements.txt
+& $python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/docs` for interactive requests. Startup creates missing tables in `.flakeguard/platform.sqlite3` and reopens existing data on restart. This directory is ignored by Git. Set the optional `FLAKEGUARD_DATA_DIR` environment variable to choose another directory. Use the same setting for the server and platform commands. This Stage 1 service is intended for local use on loopback.
+
+### Create a project and import reports
+
+In a second PowerShell window, run these commands from the repository root. Use paths to reports you want to import.
+
+```powershell
+$api = 'http://127.0.0.1:8000/api'
+Invoke-RestMethod "$api/health"
+$body = @{ name = (Read-Host 'Project name') } | ConvertTo-Json
+$project = Invoke-RestMethod "$api/projects" -Method Post -ContentType 'application/json' -Body $body
+$projectApi = "$api/projects/$($project.id)"
+$report = Read-Host 'Path to JUnit XML'
+curl.exe -sS -F "files=@$report" "$projectApi/reports/import"
+Invoke-RestMethod "$projectApi/reports"
+Invoke-RestMethod "$projectApi/runs" | ConvertTo-Json -Depth 8
+Invoke-RestMethod "$projectApi/analysis?min_runs=10" | ConvertTo-Json -Depth 8
+```
+
+For a batch, repeat `-F "files=@..."` in one request. Inspect each item in the response. `imported` includes a receipt ID, `duplicate` identifies the existing receipt, and `invalid` includes a reason. Each valid file commits independently. A project can import another file with identical test outcomes whenever its bytes differ. The same bytes can also belong to different projects. The file size limit is 10 MiB.
+
+`GET /api/projects` lists projects, and `GET /api/projects/{project_id}` reads one. Projects, reports, and runs accept `offset` and `limit` (default 50, maximum 100). Runs include individual statuses, durations, source identifiers, and available failure/error diagnostics. Imported runs use receipt time as their timestamp. Their process exit code is unknown.
+
+The shared parser handles single suites, suite collections, namespaces, and common status attributes. It preserves separate `PASSED`, `FAILED`, `ERROR`, and `SKIPPED` outcomes in SQLite. Unnamed cases appear in runs with a null identity and are excluded from analysis. Missing or invalid durations appear as null. Reports with unsupported roots, unrecognized status-only outcomes, document type declarations, or zero test cases return an import error.
+
+Analysis uses the existing detector on the selected project's data. Errors contribute to its failure count. Skipped outcomes count toward the minimum number of executions and are excluded from the score denominator. Class and file information help build an identity. Two cases with the same name and no distinguishing source information can still coincide within a project. Review producer naming before comparing reports from different tools.
+
+### Platform CLI and legacy migration
+
+The original `flakeguard.py run/history/analyze/quarantine` commands continue using the Phase 1–6 JSON files. Platform commands use SQLite and require an explicit project ID. You can import local XML files without running the server once the project exists.
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m backend.cli import --project-id $project.id $report
+# Supply additional file paths after the first for a batch.
+# Run this only when the selected project owns the source history.
+& $python -m backend.cli migrate --project-id $project.id --source .
+```
+
+Migration first backs up the available `result_history.json` and `quarantine.json` in a unique `backups/` subdirectory of the application data directory, with SHA-256 checksums. It reads those copies, checks the originals again before commit, and reports migrated, skipped, and invalid records for each source. A structurally unreadable file aborts the transaction. An invalid individual record is identified by its position while valid records can commit. Existing run IDs with changed data are reported as conflicts. Rerunning the command on an identical snapshot adds zero records.
+
+When a referenced XML exists under the source's `junit_reports/`, migration checks its cases against JSON and links the matching receipt. This prevents a matching upload from counting twice in either import order. The `unlinked_runs` count identifies JSON-only executions. Their original report bytes are unavailable for duplicate matching. Supply the original report tree on the first migration if later uploads may overlap. Historical cases and their diagnostics remain available when the XML is missing. Migrated quarantine entries are evidence snapshots, and have no effect on execution or test status.
+
+### Run the tests
+
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m pip install -r backend/requirements-test.txt
+& $python -m pytest -q -p no:cacheprovider
+& $python -m pytest -q -p no:cacheprovider backend/tests --tb=short
+```
+
+Default discovery runs the original stable suite. The explicit backend suite starts temporary loopback servers and uses disposable SQLite databases and deterministic XML fixtures.
+
+## Stage 2 — GitHub Actions reports
+
+Install `backend/requirements.txt` and launch the localhost API as in Stage 1. Public access works where GitHub permits anonymous requests. For authenticated access, create a fine-grained PAT in GitHub Settings → Developer settings → Personal access tokens. Select the intended owner and repositories, an expiry, Metadata read and Actions read permissions. [GitHub token setup](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [Artifact permissions](https://docs.github.com/en/rest/actions/artifacts)
+
+For PAT storage, configure one persistent `FLAKEGUARD_FERNET_KEY` in the backend process environment. Keep that key in your local secrets store across restarts. To provision a new key once on Windows, run the following before launching the server, only if you have no key for this installation.
+
+```powershell
+$key = & .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+[Environment]::SetEnvironmentVariable('FLAKEGUARD_FERNET_KEY', $key, 'User')
+$env:FLAKEGUARD_FERNET_KEY = $key
+Remove-Variable key
+```
+
+The backend reads the process environment. `.env.example` lists placeholders. To connect with a token, use a hidden prompt on the local machine. The command sends the credential in an authorization header directly to the loopback backend.
+
+```powershell
+& .\.venv\Scripts\python.exe -c "import getpass,httpx; r=httpx.post('http://127.0.0.1:8000/api/github/connect',headers={'Authorization':'Bearer '+getpass.getpass('GitHub PAT: ')},trust_env=False); print(r.status_code)"
+```
+
+Under `/api/github`, the API supports these operations.
+
+| Method and route | Operation |
+| --- | --- |
+| POST /connect, GET /status, DELETE /disconnect | Connect without a header for public mode, or verify a bearer PAT at GitHub's authenticated-user endpoint. Read local status or remove saved credentials and links. |
+| GET /repositories | Browse public search or authenticated repositories. Use `page`, `per_page`, and `q`. Authenticated filtering applies to each upstream page. Check `has_more`. |
+| POST /repositories/connect | Submit numeric `repository_id` and `project_id` in JSON. |
+| DELETE /repositories/{repository_id} | Unlink the repository while retaining receipts, results and historical sources. |
+| GET /repositories/{repository_id}/runs | Refresh repository metadata and fetch a live page of runs. |
+| GET /repositories/{repository_id}/runs/{run_id}/artifacts | List the selected run's artifacts and expiration details. |
+| POST /repositories/{repository_id}/runs/{run_id}/sync | Inspect that run's artifact archives and import their XML files. |
+| POST /repositories/{repository_id}/sync | Sync latest runs, with `limit` defaulting to 3 and capped at 10. |
+| GET /projects/{project_id}/sources | Trace each report receipt and hash to its repository, workflow, branch, commit, artifact and ZIP member. |
+
+Sync is manual. Responses classify artifacts as imported, duplicate, invalid or failed, with per-file results for inspected XML. Signed storage redirects receive no bearer header. Inspection runs in memory with a 16 MiB compressed limit, 32 MiB expanded limit, 200 entries and up to 10 MiB per XML. A run sync handles up to 250 artifacts. Fully imported artifacts are remembered and Stage 1 still checks report hashes on retries.
+
+The external repository must upload JUnit XML to make results available. These optional steps belong after Python and pytest setup in that repository. The second step also runs after test failures.
+
+```yaml
+- run: python -m pytest --junit-xml=report.xml
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: junit-report
+    path: report.xml
+```
+
+## Stage 3 — Quarantine and recovery
+
+Quarantining a candidate records a review decision. Its failures can still represent a real bug. Each decision stores the reason, local actor, timestamp, counts, inconsistency score, available repository IDs and references to run, report and result IDs. Failed assertions and setup errors remain visible in the evidence. Restoration closes the active entry and adds a second audit event.
+
+Start the API as in Stage 1. In PowerShell, select a real project and a candidate identity from its analysis.
+
+```powershell
+$projectId = Read-Host 'Project ID'
+$identity = Read-Host 'Exact candidate identity'
+$url = "http://127.0.0.1:8000/api/projects/$projectId/quarantine"
+$body = @{identity=$identity; reason=(Read-Host 'Reason for quarantine'); confirm=$true} | ConvertTo-Json
+$entry = Invoke-RestMethod $url -Method Post -ContentType application/json -Body $body
+Invoke-RestMethod $url
+Invoke-RestMethod "$url/$($entry.id)"
+Invoke-RestMethod "$url/$($entry.id)/recovery?window=10" | ConvertTo-Json -Depth 10
+# Run only when you have decided to restore the test.
+$restore = @{reason=(Read-Host 'Reason for restoration'); confirm=$true} | ConvertTo-Json
+Invoke-RestMethod "$url/$($entry.id)/restore" -Method Post -ContentType application/json -Body $restore
+Invoke-RestMethod "${url}?include_restored=true"
+```
+
+Addition requires mixed outcomes and the detector's minimum history (default 10, configurable via `min_runs`). Recovery uses SQLite run insertion order. By default, **the latest 10 distinct observations received after quarantine must all pass**. The `window` query parameter accepts 2–100. Fewer new observations yield insufficient evidence. A failure, error, skip, or incomplete run for that identity in a full window yields continued monitoring. Runs without the test and duplicate report uploads contribute zero observations. The response includes the recent window, earlier eligible counts, current metrics, and failure details. A recommendation invites human review. Imported reports may represent older executions, different revisions or different environments, so their arrival order alone cannot establish a fix.
+
+The Stage 1 migration command archives verified legacy quarantine snapshots. To continue one explicitly, list `GET /api/projects/{project_id}/quarantine/legacy` and include its `legacy_id` with the matching identity, reason and confirmation in the add request. Adoption preserves the original decision inside the new event and starts a fresh monitoring window. The same snapshot can be adopted once. The existing `flakeguard.py quarantine` commands still manage their JSON registry independently.
+
+## Stage 5 — Detection API
+
+Each endpoint below is a read-only GET under `/api/projects/{project_id}`. The optional integer `min_runs` defaults to 10 and accepts values ≥ 1. It affects classification. The five-run comparison windows have their own evidence minimum.
+
+| Endpoint | Response |
+| --- | --- |
+| `/analysis` | Existing map from identity to summary. Preserves `total`, `passes`, `failures`, `skips`, `scored_runs`, `score`, `classification` and the original `evidence` array. Adds `indicators`. |
+| `/tests/detail?identity=…` | Exact project-scoped identity and the same summary fields. URL-encode the identity as a query value, including any path or parameter characters. Returns 404 for an identity without eligible history. |
+| `/analytics` | Object containing `project_id`, `min_runs`, summed identity-execution counts `scored_runs` and `skips`, and the per-identity `tests` summary map. An empty project has zero counts and an empty map. |
+
+A missing project returns 404. Invalid thresholds return 422. The dashboard, test detail and analytics pages use the shared project analysis already loaded by the workspace.
+
+| Field within `indicators` | Shape and units |
+| --- | --- |
+| `failure_rate`, `wilson95` | Fraction from 0 to 1 and two-sided 95% Wilson bounds `{lower, upper}` in the same units. Both are null when `scored_runs` is zero. The existing summary `score` is already a percentage. |
+| `timeline` | Array of per-run outcomes with `run_id`, numeric `database_id`, `status`, nullable UTC `timestamp`, `time_basis` (receipt or execution), nullable `duration_seconds` and nullable recorded `environment`, `repository`, `revision`. Ordered by UTC instant and database ID, with undated rows last. |
+| `sequence` | `pairs`, `transitions`, `current_failure_streak`, `longest_failure_streak` over the scored sequence. Null when chronological evidence is unavailable. |
+| `comparison` | Either `{reason: "..."}` or an object with `reason: null`, `recent` and `historical` samples (each has `n`, `failures`, `failure_rate`), `difference_pp` in percentage points and a descriptive `trend`. Also includes `recent_duration`, `historical_duration` and nullable `median_change_seconds`. |
+| `duration` | `n`, `median_seconds`, `min_seconds`, `max_seconds`. Missing estimates are null. Comparison windows use this same shape. |
+| `environment_comparisons` | Array of matched repository/revision/time groups. Each has `repository`, `revision`, `time_basis`, UTC `start` and `end`, and `groups` with environment label and failure-proportion sample. An empty list means the evidence does not support comparison. |
+
+```powershell
+$encoded = [uri]::EscapeDataString($identity)
+Invoke-RestMethod "$projectApi/tests/detail?identity=$encoded&min_runs=10" | ConvertTo-Json -Depth 10
+Invoke-RestMethod "$projectApi/analytics" | ConvertTo-Json -Depth 10
+```
+
+For formulas, inclusion rules, worked examples and interpretation, see [Detection methods](docs/DETECTION_METHODS.md).
