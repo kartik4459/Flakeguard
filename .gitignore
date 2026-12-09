@@ -5,3 +5,18 @@ __pycache__/
 venv/
 env/
 /report.xml
+/junit_reports/
+/result_history.json
+/.flakeguard/
+/quarantine.json
+/*.json.lock
+/.flakeguard-*.tmp
+# Local secrets
+.env
+.env.*
+!.env.example
+*.sqlite3*
+*.db
+*.key
+*.pem
+*.pemh
